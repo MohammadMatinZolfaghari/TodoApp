@@ -1,0 +1,25 @@
+# Visual Studio temporary files
+.vs/
+Debug/
+Release/
+x64/
+x86/
+*.user
+*.suo
+*.pdb
+*.ilk
+*.obj
+*.exe
+*.dll
+
+# Build output
+TodoApp/x64/
+
+# vcpkg installed packages
+vcpkg_installed/
+
+# Debug logs
+vcpkg-debug.txt
+
+# Runtime database
+todo.db

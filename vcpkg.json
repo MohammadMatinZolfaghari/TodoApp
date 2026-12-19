@@ -1,0 +1,11 @@
+{
+  "name": "todo-app",
+  "version-string": "1.0.0",
+  "builtin-baseline": "4334d8b4c8916018600212ab4dd4bbdc343065d1",
+  "dependencies": [
+    {
+      "name": "cpp-httplib",
+      "default-features": false
+    }
+  ]
+}

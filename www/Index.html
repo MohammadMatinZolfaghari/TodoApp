@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Todo App</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: Tahoma, sans-serif; }
+        body { background: #f4f6fb; color: #252b42; min-height: 100vh; padding: 40px 20px; }
+        .container { max-width: 850px; margin: auto; }
+        header { text-align: center; margin-bottom: 35px; }
+        header h1 { font-size: 32px; margin-bottom: 12px; color: #3546a5; }
+        header p { color: #777; font-size: 14px; }
+        .card { background: white; padding: 25px; border-radius: 15px; box-shadow: 0 5px 20px rgba(0,0,0,0.05); margin-bottom: 25px; }
+        .card h2 { font-size: 19px; margin-bottom: 20px; }
+        input, textarea { width: 100%; padding: 13px; border: 1px solid #ddd; border-radius: 8px; margin-bottom: 15px; font-size: 14px; outline: none; }
+        input:focus, textarea:focus { border-color: #5869d8; }
+        textarea { resize: vertical; min-height: 90px; }
+        button { background: #4b5bdc; color: white; border: none; padding: 10px 15px; border-radius: 8px; cursor: pointer; font-size: 13px; }
+        button:hover { background: #3546b5; }
+        button:disabled { background: #999; cursor: not-allowed; }
+        .task { display: flex; align-items: flex-start; gap: 12px; padding: 16px 0; border-bottom: 1px solid #eee; }
+        .task:last-child { border-bottom: none; }
+        .task-info { flex: 1; min-width: 0; }
+        .task-info h3 { font-size: 15px; font-weight: bold; overflow-wrap: anywhere; }
+        .task-info p { color: #888; font-size: 12px; margin-top: 7px; white-space: pre-wrap; overflow-wrap: anywhere; }
+        .task-date { color: #aaa; font-size: 11px; margin-top: 8px; }
+        .task.completed h3 { color: #888; text-decoration: line-through; }
+        .task.completed .task-info p { color: #aaa; }
+        .task-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+        .btn-status { background: #218838; }
+        .btn-edit { background: #e09b20; }
+        .btn-delete { background: #d32f2f; }
+        .empty { text-align: center; color: #999; padding: 20px 0; }
+        .message { margin-top: 12px; font-size: 13px; }
+        .error { color: #d32f2f; }
+        .success { color: #218838; }
+        @media (max-width: 600px) {
+            .task { flex-direction: column; }
+            .task-actions { width: 100%; }
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+    <header>
+        <h1>Todo App</h1>
+        <p>برنامه‌ریزی بهتر، انجام کارهای بیشتر</p>
+    </header>
+
+    <section class="card">
+        <h2>افزودن وظیفه جدید</h2>
+        <input type="text" id="taskTitle" maxlength="100"
+               placeholder="عنوان وظیفه را وارد کنید...">
+        <textarea id="taskDescription" maxlength="500"
+                  placeholder="توضیحات (اختیاری)"></textarea>
+        <button type="button" id="addTaskBtn">افزودن وظیفه</button>
+        <div id="message" class="message" role="status" aria-live="polite"></div>
+    </section>
+
+    <section class="card">
+        <h2>فهرست وظایف</h2>
+        <div id="taskList"><div class="empty">در حال دریافت وظایف...</div></div>
+    </section>
+</div>
+
+<script>
+    const titleInput = document.getElementById("taskTitle");
+    const descriptionInput = document.getElementById("taskDescription");
+    const addButton = document.getElementById("addTaskBtn");
+    const taskList = document.getElementById("taskList");
+    const message = document.getElementById("message");
+
+    function showMessage(text, type = "error") {
+        message.textContent = text;
+        message.className = "message " + type;
+    }
+
+    async function apiRequest(url, method, data = null) {
+        const options = { method };
+        if (data !== null) {
+            const formData = new URLSearchParams();
+            Object.entries(data).forEach(([key, value]) => formData.append(key, value));
+            options.headers = { "Content-Type": "application/x-www-form-urlencoded" };
+            options.body = formData;
+        }
+
+        const response = await fetch(url, options);
+        let result = {};
+        try { result = await response.json(); } catch (_) {}
+        if (!response.ok) throw new Error(result.error || "عملیات ناموفق بود.");
+        return result;
+    }
+
+    async function loadTasks() {
+        try {
+            const response = await fetch("/api/tasks");
+            if (!response.ok) throw new Error("دریافت وظایف ناموفق بود.");
+            const tasks = await response.json();
+
+            taskList.replaceChildren();
+            if (tasks.length === 0) {
+                const empty = document.createElement("div");
+                empty.className = "empty";
+                empty.textContent = "هنوز وظیفه‌ای ثبت نشده است.";
+                taskList.appendChild(empty);
+                return;
+            }
+
+            tasks.forEach(task => {
+                const taskElement = document.createElement("div");
+                taskElement.className = "task" + (task.is_completed ? " completed" : "");
+
+                const info = document.createElement("div");
+                info.className = "task-info";
+
+                const title = document.createElement("h3");
+                title.textContent = task.title;
+                info.appendChild(title);
+
+                if (task.description) {
+                    const description = document.createElement("p");
+                    description.textContent = task.description;
+                    info.appendChild(description);
+                }
+
+                const date = document.createElement("div");
+                date.className = "task-date";
+                date.textContent = "تاریخ ثبت: " + task.created_at;
+                info.appendChild(date);
+
+                const actions = document.createElement("div");
+                actions.className = "task-actions";
+
+                const statusButton = document.createElement("button");
+                statusButton.className = "btn-status";
+                statusButton.textContent = task.is_completed ? "انجام‌نشده" : "انجام‌شده";
+                statusButton.addEventListener("click", () => changeStatus(task));
+
+                const editButton = document.createElement("button");
+                editButton.className = "btn-edit";
+                editButton.textContent = "ویرایش";
+                editButton.addEventListener("click", () => editTask(task));
+
+                const deleteButton = document.createElement("button");
+                deleteButton.className = "btn-delete";
+                deleteButton.textContent = "حذف";
+                deleteButton.addEventListener("click", () => deleteTask(task));
+
+                actions.append(statusButton, editButton, deleteButton);
+                taskElement.append(info, actions);
+                taskList.appendChild(taskElement);
+            });
+        } catch (error) {
+            taskList.textContent = "خطا در دریافت فهرست وظایف.";
+            console.error(error);
+        }
+    }
+
+    async function addTask() {
+        const title = titleInput.value.trim();
+        const description = descriptionInput.value.trim();
+
+        if (title === "") {
+            showMessage("لطفاً عنوان وظیفه را وارد کنید.");
+            titleInput.focus();
+            return;
+        }
+        if ([...title].length > 100) {
+            showMessage("عنوان وظیفه نباید بیشتر از ۱۰۰ نویسه باشد.");
+            titleInput.focus();
+            return;
+        }
+        if ([...description].length > 500) {
+            showMessage("توضیحات نباید بیشتر از ۵۰۰ نویسه باشد.");
+            descriptionInput.focus();
+            return;
+        }
+
+        addButton.disabled = true;
+        try {
+            await apiRequest("/api/tasks", "POST", { title, description });
+            titleInput.value = "";
+            descriptionInput.value = "";
+            showMessage("وظیفه با موفقیت ثبت شد.", "success");
+            await loadTasks();
+        } catch (error) {
+            showMessage(error.message);
+        } finally {
+            addButton.disabled = false;
+        }
+    }
+
+    async function editTask(task) {
+        const newTitleValue = prompt("عنوان جدید وظیفه:", task.title);
+        if (newTitleValue === null) return;
+
+        const newDescriptionValue = prompt("توضیحات جدید وظیفه:", task.description || "");
+        if (newDescriptionValue === null) return;
+
+        const title = newTitleValue.trim();
+        const description = newDescriptionValue.trim();
+
+        if (!title) {
+            showMessage("عنوان وظیفه نمی‌تواند خالی باشد.");
+            return;
+        }
+        if ([...title].length > 100) {
+            showMessage("عنوان وظیفه نباید بیشتر از ۱۰۰ نویسه باشد.");
+            return;
+        }
+        if ([...description].length > 500) {
+            showMessage("توضیحات نباید بیشتر از ۵۰۰ نویسه باشد.");
+            return;
+        }
+
+        try {
+            await apiRequest(`/api/tasks/${task.id}`, "PUT", { title, description });
+            showMessage("وظیفه با موفقیت ویرایش شد.", "success");
+            await loadTasks();
+        } catch (error) {
+            showMessage(error.message);
+        }
+    }
+
+    async function changeStatus(task) {
+        try {
+            await apiRequest(`/api/tasks/${task.id}/status`, "PATCH", {
+                is_completed: task.is_completed ? "false" : "true"
+            });
+            showMessage("وضعیت وظیفه تغییر کرد.", "success");
+            await loadTasks();
+        } catch (error) {
+            showMessage(error.message);
+        }
+    }
+
+    async function deleteTask(task) {
+        if (!confirm(`آیا از حذف وظیفه «${task.title}» مطمئن هستید؟`)) return;
+        try {
+            await apiRequest(`/api/tasks/${task.id}`, "DELETE");
+            showMessage("وظیفه حذف شد.", "success");
+            await loadTasks();
+        } catch (error) {
+            showMessage(error.message);
+        }
+    }
+
+    addButton.addEventListener("click", addTask);
+    loadTasks();
+</script>
+</body>
+</html>

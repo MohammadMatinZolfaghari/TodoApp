@@ -1,0 +1,2 @@
+bataye ejraye test bayad mohtavyate file "TodoApp_BUG02_Temporary_Test.cpp" jayegozine mohtaviate file "ToDoApp.cpp" shavad. 
+Pas az ejraye test file "ToDoApp.cpp" ra be halate avaliyehash bargardanid.
