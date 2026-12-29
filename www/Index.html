@@ -13,8 +13,12 @@
         header p { color: #777; font-size: 14px; }
         .card { background: white; padding: 25px; border-radius: 15px; box-shadow: 0 5px 20px rgba(0,0,0,0.05); margin-bottom: 25px; }
         .card h2 { font-size: 19px; margin-bottom: 20px; }
-        input, textarea { width: 100%; padding: 13px; border: 1px solid #ddd; border-radius: 8px; margin-bottom: 15px; font-size: 14px; outline: none; }
-        input:focus, textarea:focus { border-color: #5869d8; }
+        input, textarea, select { width: 100%; padding: 13px; border: 1px solid #ddd; border-radius: 8px; margin-bottom: 15px; font-size: 14px; outline: none; background: white; }
+        input:focus, textarea:focus, select:focus { border-color: #5869d8; }
+        .priority { display: inline-block; margin-top: 8px; padding: 4px 9px; border-radius: 6px; font-size: 11px; font-weight: bold; }
+        .priority-high { background: #ffebee; color: #c62828; }
+        .priority-medium { background: #fff8e1; color: #8d6e00; }
+        .priority-low { background: #e8f5e9; color: #2e7d32; }
         textarea { resize: vertical; min-height: 90px; }
         button { background: #4b5bdc; color: white; border: none; padding: 10px 15px; border-radius: 8px; cursor: pointer; font-size: 13px; }
         button:hover { background: #3546b5; }
@@ -31,10 +35,36 @@
         .btn-status { background: #218838; }
         .btn-edit { background: #e09b20; }
         .btn-delete { background: #d32f2f; }
+        .btn-cancel { background: #777; }
+        .btn-cancel:hover { background: #555; }
         .empty { text-align: center; color: #999; padding: 20px 0; }
         .message { margin-top: 12px; font-size: 13px; }
         .error { color: #d32f2f; }
         .success { color: #218838; }
+
+        .modal-backdrop {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.45);
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            z-index: 1000;
+        }
+        .modal-backdrop.open { display: flex; }
+        .modal {
+            background: white;
+            width: 100%;
+            max-width: 480px;
+            padding: 25px;
+            border-radius: 15px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.18);
+        }
+        .modal h2 { font-size: 18px; margin-bottom: 18px; color: #3546a5; }
+        .modal label { display: block; font-size: 13px; margin-bottom: 6px; color: #555; }
+        .modal-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 5px; }
+
         @media (max-width: 600px) {
             .task { flex-direction: column; }
             .task-actions { width: 100%; }
@@ -54,6 +84,11 @@
                placeholder="عنوان وظیفه را وارد کنید...">
         <textarea id="taskDescription" maxlength="500"
                   placeholder="توضیحات (اختیاری)"></textarea>
+        <select id="taskPriority" aria-label="اولویت وظیفه">
+            <option value="High">اولویت زیاد (High)</option>
+            <option value="Medium" selected>اولویت متوسط (Medium)</option>
+            <option value="Low">اولویت کم (Low)</option>
+        </select>
         <button type="button" id="addTaskBtn">افزودن وظیفه</button>
         <div id="message" class="message" role="status" aria-live="polite"></div>
     </section>
@@ -64,12 +99,49 @@
     </section>
 </div>
 
+<div id="editModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="editModalTitle">
+    <div class="modal">
+        <h2 id="editModalTitle">ویرایش وظیفه</h2>
+
+        <label for="editTitle">عنوان وظیفه</label>
+        <input type="text" id="editTitle" maxlength="100" placeholder="عنوان جدید وظیفه...">
+
+        <label for="editDescription">توضیحات</label>
+        <textarea id="editDescription" maxlength="500" placeholder="توضیحات (اختیاری)"></textarea>
+
+        <label for="editPriority">اولویت</label>
+        <select id="editPriority" aria-label="اولویت جدید وظیفه">
+            <option value="High">اولویت زیاد (High)</option>
+            <option value="Medium">اولویت متوسط (Medium)</option>
+            <option value="Low">اولویت کم (Low)</option>
+        </select>
+
+        <div id="editError" class="message error"></div>
+
+        <div class="modal-actions">
+            <button type="button" id="cancelEditBtn" class="btn-cancel">انصراف</button>
+            <button type="button" id="saveEditBtn">ذخیره تغییرات</button>
+        </div>
+    </div>
+</div>
+
 <script>
     const titleInput = document.getElementById("taskTitle");
     const descriptionInput = document.getElementById("taskDescription");
+    const priorityInput = document.getElementById("taskPriority");
     const addButton = document.getElementById("addTaskBtn");
     const taskList = document.getElementById("taskList");
     const message = document.getElementById("message");
+
+    const editModal = document.getElementById("editModal");
+    const editTitleInput = document.getElementById("editTitle");
+    const editDescriptionInput = document.getElementById("editDescription");
+    const editPriorityInput = document.getElementById("editPriority");
+    const editError = document.getElementById("editError");
+    const saveEditBtn = document.getElementById("saveEditBtn");
+    const cancelEditBtn = document.getElementById("cancelEditBtn");
+
+    let editingTaskId = null;
 
     function showMessage(text, type = "error") {
         message.textContent = text;
@@ -118,6 +190,13 @@
                 title.textContent = task.title;
                 info.appendChild(title);
 
+                const priority = document.createElement("span");
+                const priorityValue = ["High", "Medium", "Low"].includes(task.priority) ? task.priority : "Medium";
+                priority.className = "priority priority-" + priorityValue.toLowerCase();
+                priority.textContent = priorityValue === "High" ? "اولویت زیاد" :
+                    priorityValue === "Low" ? "اولویت کم" : "اولویت متوسط";
+                info.appendChild(priority);
+
                 if (task.description) {
                     const description = document.createElement("p");
                     description.textContent = task.description;
@@ -140,7 +219,7 @@
                 const editButton = document.createElement("button");
                 editButton.className = "btn-edit";
                 editButton.textContent = "ویرایش";
-                editButton.addEventListener("click", () => editTask(task));
+                editButton.addEventListener("click", () => openEditModal(task));
 
                 const deleteButton = document.createElement("button");
                 deleteButton.className = "btn-delete";
@@ -160,6 +239,7 @@
     async function addTask() {
         const title = titleInput.value.trim();
         const description = descriptionInput.value.trim();
+        const priority = priorityInput.value;
 
         if (title === "") {
             showMessage("لطفاً عنوان وظیفه را وارد کنید.");
@@ -179,9 +259,10 @@
 
         addButton.disabled = true;
         try {
-            await apiRequest("/api/tasks", "POST", { title, description });
+            await apiRequest("/api/tasks", "POST", { title, description, priority });
             titleInput.value = "";
             descriptionInput.value = "";
+            priorityInput.value = "Medium";
             showMessage("وظیفه با موفقیت ثبت شد.", "success");
             await loadTasks();
         } catch (error) {
@@ -191,35 +272,55 @@
         }
     }
 
-    async function editTask(task) {
-        const newTitleValue = prompt("عنوان جدید وظیفه:", task.title);
-        if (newTitleValue === null) return;
+    function openEditModal(task) {
+        editingTaskId = task.id;
+        editTitleInput.value = task.title;
+        editDescriptionInput.value = task.description || "";
+        editPriorityInput.value = ["High", "Medium", "Low"].includes(task.priority) ? task.priority : "Medium";
+        editError.textContent = "";
+        editModal.classList.add("open");
+        editTitleInput.focus();
+    }
 
-        const newDescriptionValue = prompt("توضیحات جدید وظیفه:", task.description || "");
-        if (newDescriptionValue === null) return;
+    function closeEditModal() {
+        editingTaskId = null;
+        editModal.classList.remove("open");
+        editError.textContent = "";
+    }
 
-        const title = newTitleValue.trim();
-        const description = newDescriptionValue.trim();
+    async function saveEdit() {
+        if (editingTaskId === null) return;
+
+        const title = editTitleInput.value.trim();
+        const description = editDescriptionInput.value.trim();
+        const priority = editPriorityInput.value;
 
         if (!title) {
-            showMessage("عنوان وظیفه نمی‌تواند خالی باشد.");
+            editError.textContent = "عنوان وظیفه نمی‌تواند خالی باشد.";
+            editTitleInput.focus();
             return;
         }
         if ([...title].length > 100) {
-            showMessage("عنوان وظیفه نباید بیشتر از ۱۰۰ نویسه باشد.");
+            editError.textContent = "عنوان وظیفه نباید بیشتر از ۱۰۰ نویسه باشد.";
+            editTitleInput.focus();
             return;
         }
         if ([...description].length > 500) {
-            showMessage("توضیحات نباید بیشتر از ۵۰۰ نویسه باشد.");
+            editError.textContent = "توضیحات نباید بیشتر از ۵۰۰ نویسه باشد.";
+            editDescriptionInput.focus();
             return;
         }
 
+        saveEditBtn.disabled = true;
         try {
-            await apiRequest(`/api/tasks/${task.id}`, "PUT", { title, description });
+            await apiRequest(`/api/tasks/${editingTaskId}`, "PUT", { title, description, priority });
+            closeEditModal();
             showMessage("وظیفه با موفقیت ویرایش شد.", "success");
             await loadTasks();
         } catch (error) {
-            showMessage(error.message);
+            editError.textContent = error.message;
+        } finally {
+            saveEditBtn.disabled = false;
         }
     }
 
@@ -247,6 +348,15 @@
     }
 
     addButton.addEventListener("click", addTask);
+    saveEditBtn.addEventListener("click", saveEdit);
+    cancelEditBtn.addEventListener("click", closeEditModal);
+    editModal.addEventListener("click", (e) => {
+        if (e.target === editModal) closeEditModal();
+    });
+    document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && editModal.classList.contains("open")) closeEditModal();
+    });
+
     loadTasks();
 </script>
 </body>

@@ -23,3 +23,12 @@ vcpkg-debug.txt
 
 # Runtime database
 todo.db
+todo_migration_test.db
+
+# IDE temporary files
+Test_Artifacts/tests/.idea/
+
+# Local backups
+TodoApp_phase2_backup.cpp
+www/Index_before_edit_dropdown.html
+www/Index_phase2_backup.html

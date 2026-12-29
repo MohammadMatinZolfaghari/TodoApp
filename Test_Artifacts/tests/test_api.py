@@ -19,18 +19,25 @@ def request(path, method="GET", data=None):
     try:
         with urllib.request.urlopen(req, timeout=5) as response:
             raw = response.read().decode("utf-8")
-            try: payload = json.loads(raw) if raw else None
-            except json.JSONDecodeError: payload = raw
+            try:
+                payload = json.loads(raw) if raw else None
+            except json.JSONDecodeError:
+                payload = raw
             return response.status, payload
     except urllib.error.HTTPError as error:
         raw = error.read().decode("utf-8")
-        try: payload = json.loads(raw) if raw else None
-        except json.JSONDecodeError: payload = raw
+        try:
+            payload = json.loads(raw) if raw else None
+        except json.JSONDecodeError:
+            payload = raw
         return error.code, payload
 
 
-def create_task(title="Test task", description="test description"):
-    status, payload = request("/api/tasks", "POST", {"title": title, "description": description})
+def create_task(title="Test task", description="test description", priority=None):
+    data = {"title": title, "description": description}
+    if priority is not None:
+        data["priority"] = priority
+    status, payload = request("/api/tasks", "POST", data)
     if status != 201:
         raise AssertionError(f"Create task failed: HTTP {status}, {payload}")
     return payload["id"]
@@ -116,6 +123,34 @@ class TodoApiTests(unittest.TestCase):
         task_id = create_task("Keep title")
         status, payload = request(f"/api/tasks/{task_id}", "PUT", {"title": "\u00a0\u2003", "description": ""})
         self.assertEqual(status, 400)
+
+    # --- Phase 3: Task Priority Tests ---
+    def test_16_default_priority_is_medium(self):
+        status, payload = request("/api/tasks", "POST", {"title": "Default priority task", "description": "no priority sent"})
+        self.assertEqual(status, 201)
+        task_id = payload["id"]
+        list_status, tasks = request("/api/tasks")
+        self.assertEqual(list_status, 200)
+        item = next(task for task in tasks if task["id"] == task_id)
+        self.assertEqual(item["priority"], "Medium")
+
+    def test_17_edit_priority_medium_to_high(self):
+        task_id = create_task("Priority edit task", "starts medium")
+        status, _ = request(
+            f"/api/tasks/{task_id}",
+            "PUT",
+            {"title": "Priority edit task", "description": "updated to high", "priority": "High"},
+        )
+        self.assertEqual(status, 200)
+        list_status, tasks = request("/api/tasks")
+        self.assertEqual(list_status, 200)
+        item = next(task for task in tasks if task["id"] == task_id)
+        self.assertEqual(item["priority"], "High")
+
+    def test_18_invalid_priority_rejected(self):
+        status, payload = request("/api/tasks", "POST", {"title": "Bad priority", "priority": "Urgent"})
+        self.assertEqual(status, 400)
+        self.assertIn("error", payload)
 
 
 if __name__ == "__main__":
