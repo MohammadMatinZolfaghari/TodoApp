@@ -12,6 +12,11 @@
 constexpr std::size_t MAX_TITLE_LENGTH = 100;
 constexpr std::size_t MAX_DESCRIPTION_LENGTH = 500;
 
+bool isValidPriority(const std::string& priority)
+{
+    return priority == "High" || priority == "Medium" || priority == "Low";
+}
+
 // Count UTF-8 code points so Persian characters are counted as one character.
 std::size_t utf8Length(const std::string& value)
 {
@@ -121,10 +126,12 @@ void sendJsonError(httplib::Response& res, int status, const std::string& error)
     );
 }
 
-int main()
+int main(int argc, char* argv[])
 {
+    // Optional database path lets us test migrations without touching todo.db.
+    const char* databasePath = (argc > 1) ? argv[1] : "todo.db";
     sqlite3* db = nullptr;
-    int result = sqlite3_open("todo.db", &db);
+    int result = sqlite3_open(databasePath, &db);
 
     if (result != SQLITE_OK)
     {
@@ -143,7 +150,8 @@ int main()
         "description TEXT,"
         "is_completed INTEGER NOT NULL DEFAULT 0,"
         "created_at TEXT NOT NULL DEFAULT "
-        "(datetime('now','localtime'))"
+        "(datetime('now','localtime')),"
+        "priority TEXT NOT NULL DEFAULT 'Medium'"
         ");";
 
     char* errorMessage = nullptr;
@@ -156,6 +164,63 @@ int main()
         sqlite3_free(errorMessage);
         sqlite3_close(db);
         return 1;
+    }
+
+    // Safe, repeatable migration for databases created before Phase 3.
+    bool hasPriorityColumn = false;
+    sqlite3_stmt* tableInfoStmt = nullptr;
+    result = sqlite3_prepare_v2(db, "PRAGMA table_info(tasks);", -1,
+        &tableInfoStmt, nullptr);
+    if (result != SQLITE_OK)
+    {
+        std::cerr << "Could not inspect tasks table: " << sqlite3_errmsg(db) << std::endl;
+        sqlite3_close(db);
+        return 1;
+    }
+
+    int pragmaStepResult = SQLITE_OK;
+
+    while ((pragmaStepResult = sqlite3_step(tableInfoStmt)) == SQLITE_ROW)
+    {
+        const unsigned char* columnName = sqlite3_column_text(tableInfoStmt, 1);
+
+        if (columnName &&
+            std::string(reinterpret_cast<const char*>(columnName)) == "priority")
+        {
+            hasPriorityColumn = true;
+            break;
+        }
+    }
+
+    sqlite3_finalize(tableInfoStmt);
+
+    if (pragmaStepResult != SQLITE_DONE && pragmaStepResult != SQLITE_ROW)
+    {
+        std::cerr << "Could not read tasks table information: "
+            << sqlite3_errmsg(db) << std::endl;
+        sqlite3_close(db);
+        return 1;
+    }
+
+    if (!hasPriorityColumn)
+    {
+        const char* migrationSQL =
+            "ALTER TABLE tasks ADD COLUMN priority TEXT NOT NULL DEFAULT 'Medium';";
+        char* migrationError = nullptr;
+        result = sqlite3_exec(db, migrationSQL, nullptr, nullptr, &migrationError);
+        if (result != SQLITE_OK)
+        {
+            std::cerr << "Database migration failed: "
+                << (migrationError ? migrationError : sqlite3_errmsg(db)) << std::endl;
+            sqlite3_free(migrationError);
+            sqlite3_close(db);
+            return 1;
+        }
+        std::cout << "Database migrated: priority column added." << std::endl;
+    }
+    else
+    {
+        std::cout << "Database schema is up to date." << std::endl;
     }
 
     httplib::Server server;
@@ -179,7 +244,7 @@ int main()
     server.Get("/api/tasks", [db](const httplib::Request&, httplib::Response& res)
         {
             const char* sql =
-                "SELECT id, title, description, is_completed, created_at "
+                "SELECT id, title, description, is_completed, created_at, priority "
                 "FROM tasks ORDER BY id DESC;";
 
             sqlite3_stmt* stmt = nullptr;
@@ -203,6 +268,7 @@ int main()
                 const unsigned char* description = sqlite3_column_text(stmt, 2);
                 int completed = sqlite3_column_int(stmt, 3);
                 const unsigned char* createdAt = sqlite3_column_text(stmt, 4);
+                const unsigned char* priority = sqlite3_column_text(stmt, 5);
 
                 json += "{";
                 json += "\"id\":" + std::to_string(id) + ",";
@@ -212,7 +278,9 @@ int main()
                     reinterpret_cast<const char*>(description) : "") + "\",";
                 json += "\"is_completed\":" + std::string(completed ? "true" : "false") + ",";
                 json += "\"created_at\":\"" + jsonEscape(createdAt ?
-                    reinterpret_cast<const char*>(createdAt) : "") + "\"";
+                    reinterpret_cast<const char*>(createdAt) : "") + "\",";
+                json += "\"priority\":\"" + jsonEscape(priority ?
+                    reinterpret_cast<const char*>(priority) : "Medium") + "\"";
                 json += "}";
             }
 
@@ -238,6 +306,8 @@ int main()
             std::string title = req.get_param_value("title");
             std::string description = req.has_param("description") ?
                 req.get_param_value("description") : "";
+            std::string priority = req.has_param("priority") ?
+                req.get_param_value("priority") : "Medium";
 
             if (isBlank(title))
             {
@@ -255,7 +325,13 @@ int main()
                 return;
             }
 
-            const char* sql = "INSERT INTO tasks (title, description) VALUES (?, ?);";
+            if (!isValidPriority(priority))
+            {
+                sendJsonError(res, 400, "Priority must be High, Medium, or Low");
+                return;
+            }
+
+            const char* sql = "INSERT INTO tasks (title, description, priority) VALUES (?, ?, ?);";
             sqlite3_stmt* stmt = nullptr;
             if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
             {
@@ -265,6 +341,7 @@ int main()
 
             sqlite3_bind_text(stmt, 1, title.c_str(), -1, SQLITE_TRANSIENT);
             sqlite3_bind_text(stmt, 2, description.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(stmt, 3, priority.c_str(), -1, SQLITE_TRANSIENT);
 
             if (sqlite3_step(stmt) != SQLITE_DONE)
             {
@@ -303,6 +380,8 @@ int main()
             std::string title = req.get_param_value("title");
             std::string description = req.has_param("description") ?
                 req.get_param_value("description") : "";
+            std::string priority = req.has_param("priority") ?
+                req.get_param_value("priority") : "";
 
             if (isBlank(title))
             {
@@ -320,8 +399,15 @@ int main()
                 return;
             }
 
+            if (req.has_param("priority") && !isValidPriority(priority))
+            {
+                sendJsonError(res, 400, "Priority must be High, Medium, or Low");
+                return;
+            }
+
             const char* sql =
-                "UPDATE tasks SET title = ?, description = ? WHERE id = ?;";
+                "UPDATE tasks SET title = ?, description = ?, "
+                "priority = COALESCE(?, priority) WHERE id = ?;";
             sqlite3_stmt* stmt = nullptr;
             if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
             {
@@ -331,7 +417,11 @@ int main()
 
             sqlite3_bind_text(stmt, 1, title.c_str(), -1, SQLITE_TRANSIENT);
             sqlite3_bind_text(stmt, 2, description.c_str(), -1, SQLITE_TRANSIENT);
-            sqlite3_bind_int(stmt, 3, id);
+            if (req.has_param("priority"))
+                sqlite3_bind_text(stmt, 3, priority.c_str(), -1, SQLITE_TRANSIENT);
+            else
+                sqlite3_bind_null(stmt, 3);
+            sqlite3_bind_int(stmt, 4, id);
 
             int stepResult = sqlite3_step(stmt);
             int changedRows = sqlite3_changes(db);
